@@ -67,6 +67,10 @@ Cameras ──► Frigate (CV/AI) ──► Home Assistant ──► Automation 
 - Camera feeds with overlay showing detected objects and mapped zones
 - Mobile-friendly for control from any device
 
+Phone control is implemented in `control/` (see `docs/phone-control.md`):
+a stdlib service with scene buttons, colour pickers and an Art-Net stream,
+plus a Lovelace view in `ha-dashboard/lightfield-mobile.yaml`.
+
 ## Tech Stack
 
 - **Home Assistant** — automation hub, device integrations

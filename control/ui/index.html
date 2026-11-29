@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Lightfield</title>
+<style>
+  :root {
+    --bg: #0b0b10;
+    --card: #16161f;
+    --line: #2a2a38;
+    --text: #f2f2f5;
+    --dim: #9a9aae;
+    --accent: #ff69b4;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 12px calc(12px + env(safe-area-inset-right)) 24px
+    calc(12px + env(safe-area-inset-left));
+    background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, "SF Pro Text", system-ui, sans-serif;
+    touch-action: manipulation;
+  }
+  h1 { font-size: 18px; margin: 4px 0 12px; letter-spacing: .02em; }
+  .status { font-size: 12px; color: var(--dim); margin-bottom: 12px; }
+  .status b { color: var(--text); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  button.scene {
+    background: var(--card); color: var(--text); border: 1px solid var(--line);
+    border-radius: 16px; padding: 22px 10px; font-size: 16px; font-weight: 600;
+    min-height: 84px;
+  }
+  button.scene.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  button.scene:active { background: #1d1d29; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+            padding: 14px; margin-top: 12px; }
+  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em;
+               color: var(--dim); margin: 0 0 10px; font-weight: 600; }
+  input[type=range] { width: 100%; height: 40px; accent-color: var(--accent); }
+  .row { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 13px; color: var(--dim); }
+  .row span:last-child { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text); }
+  input[type=color] { width: 48px; height: 40px; border: 1px solid var(--line);
+                      border-radius: 10px; background: none; padding: 2px; }
+  .toggle { display: flex; justify-content: space-between; align-items: center;
+            padding: 6px 0; font-size: 15px; }
+  .switch { width: 56px; height: 32px; border-radius: 999px; background: #33334a;
+            border: none; position: relative; transition: background .15s; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 26px;
+                   height: 26px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .switch.on { background: var(--accent); }
+  .switch.on::after { left: 27px; }
+  .foot { color: var(--dim); font-size: 11px; margin-top: 16px; text-align: center; }
+  .err { color: #ff8080; }
+</style>
+</head>
+<body>
+<h1>Lightfield</h1>
+<div class="status" id="status">connecting…</div>
+
+<div class="grid" id="scenes"></div>
+
+<section>
+  <h2>Strip</h2>
+  <div class="row"><input type="color" id="strip-colour" value="#ffaa5a">
+    <span>colour</span><span id="strip-colour-hex">#ffaa5a</span></div>
+  <div class="row"><span>brightness</span><span id="strip-level">30%</span></div>
+  <input type="range" id="strip-range" min="0" max="100" value="30">
+</section>
+
+<section>
+  <h2>Spots</h2>
+  <div class="row"><input type="color" id="spots-colour" value="#ff8c28">
+    <span>colour</span><span id="spots-colour-hex">#ff8c28</span></div>
+  <div class="row"><span>brightness</span><span id="spots-level">20%</span></div>
+  <input type="range" id="spots-range" min="0" max="100" value="20">
+</section>
+
+<section>
+  <h2>Blinders</h2>
+  <div class="toggle"><span>On</span><button class="switch" id="blinders-switch"></button></div>
+  <div class="row"><input type="color" id="blinders-colour" value="#ff69b4">
+    <span>colour</span><span id="blinders-colour-hex">#ff69b4</span></div>
+</section>
+
+<section>
+  <h2>Eyes</h2>
+  <div class="toggle"><span>Eye engine</span><button class="switch" id="eyes-switch"></button></div>
+</section>
+
+<div class="foot" id="foot"></div>
+
+<script>
+const TOKEN = new URLSearchParams(location.search).get('token') || '';
+const headers = () => TOKEN ? {'Content-Type': 'application/json', 'X-Auth-Token': TOKEN} : {'Content-Type': 'application/json'};
+const hexToRgb = h => [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)];
+const rgbToHex = c => '#' + c.map(v => Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join('');
+
+let state = null;
+let sceneButtons = {};
+
+async function api(path, body) {
+  const opts = body === undefined ? {headers: headers()} : {method: 'POST', headers: headers(), body: JSON.stringify(body)};
+  const res = await fetch(path, opts);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function render() {
+  if (!state) return;
+  document.getElementById('status').innerHTML =
+    `scene <b>${state.scene}</b> · ${state.sent_packets} packets · ${state.fps} fps` +
+    (state.eyes_running ? ' · eyes running' : '');
+  document.getElementById('foot').textContent =
+    `${state.targets.length} nodes · uptime ${state.uptime_s}s` +
+    (state.last_error ? ` · ${state.last_error}` : '');
+  for (const s of state.scenes) {
+    const btn = sceneButtons[s.name];
+    if (!btn) continue;
+    btn.classList.toggle('active', state.scene === s.name || (s.name === 'blinders_pink' && state.scene === 'eyes'));
+  }
+  const p = state.params;
+  stripColour.value = rgbToHex(p.strip_rgb);
+  stripColourHex.textContent = rgbToHex(p.strip_rgb);
+  stripRange.value = Math.round(p.strip_brightness * 100);
+  stripLevel.textContent = stripRange.value + '%';
+  spotsColour.value = rgbToHex(p.spots_rgb);
+  spotsColourHex.textContent = rgbToHex(p.spots_rgb);
+  spotsRange.value = Math.round(p.spots_brightness * 100);
+  spotsLevel.textContent = spotsRange.value + '%';
+  blindersColour.value = rgbToHex(p.right_rgb);
+  blindersColourHex.textContent = rgbToHex(p.right_rgb);
+  blindersSwitch.classList.toggle('on', !!p.blinders_on);
+  eyesSwitch.classList.toggle('on', !!state.eyes_running);
+}
+
+async function refresh() {
+  try {
+    state = await api('/api/state');
+    document.getElementById('status').classList.remove('err');
+    render();
+  } catch (e) {
+    document.getElementById('status').textContent = 'offline: ' + e.message;
+    document.getElementById('status').classList.add('err');
+  }
+}
+
+async function call(path, body) {
+  try { state = await api(path, body); render(); }
+  catch (e) { document.getElementById('status').textContent = e.message; document.getElementById('status').classList.add('err'); }
+}
+
+const stripColour = document.getElementById('strip-colour');
+const stripColourHex = document.getElementById('strip-colour-hex');
+const stripRange = document.getElementById('strip-range');
+const stripLevel = document.getElementById('strip-level');
+const spotsColour = document.getElementById('spots-colour');
+const spotsColourHex = document.getElementById('spots-colour-hex');
+const spotsRange = document.getElementById('spots-range');
+const spotsLevel = document.getElementById('spots-level');
+const blindersColour = document.getElementById('blinders-colour');
+const blindersColourHex = document.getElementById('blinders-colour-hex');
+const blindersSwitch = document.getElementById('blinders-switch');
+const eyesSwitch = document.getElementById('eyes-switch');
+
+function pushCustom() {
+  call('/api/custom', {
+    strip_rgb: hexToRgb(stripColour.value),
+    strip_brightness: stripRange.value / 100,
+    spots_rgb: hexToRgb(spotsColour.value),
+    spots_brightness: spotsRange.value / 100,
+    left_rgb: hexToRgb(blindersColour.value),
+    right_rgb: hexToRgb(blindersColour.value),
+    blinders_on: blindersSwitch.classList.contains('on'),
+  });
+}
+
+stripColour.oninput = () => { stripColourHex.textContent = stripColour.value; pushCustom(); };
+stripRange.oninput = () => { stripLevel.textContent = stripRange.value + '%'; pushCustom(); };
+spotsColour.oninput = () => { spotsColourHex.textContent = spotsColour.value; pushCustom(); };
+spotsRange.oninput = () => { spotsLevel.textContent = spotsRange.value + '%'; pushCustom(); };
+blindersColour.oninput = () => { blindersColourHex.textContent = blindersColour.value; pushCustom(); };
+blindersSwitch.onclick = () => { blindersSwitch.classList.toggle('on'); pushCustom(); };
+eyesSwitch.onclick = () => {
+  const on = !eyesSwitch.classList.contains('on');
+  call('/api/eyes', {on});
+};
+
+(async () => {
+  const list = await api('/api/state').then(s => s.scenes).catch(() => []);
+  const grid = document.getElementById('scenes');
+  for (const s of list) {
+    const btn = document.createElement('button');
+    btn.className = 'scene';
+    btn.textContent = s.label;
+    btn.onclick = () => call('/api/scene', {name: s.name});
+    grid.appendChild(btn);
+    sceneButtons[s.name] = btn;
+  }
+  await refresh();
+  setInterval(refresh, 1000);
+})();
+</script>
+</body>
+</html>

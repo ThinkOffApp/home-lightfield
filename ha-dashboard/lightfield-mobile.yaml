@@ -1,0 +1,96 @@
+# Phone dashboard for the lightfield rig.
+#
+# 1. Put this block in configuration.yaml (once):
+#
+# rest_command:
+#   lightfield_scene:
+#     url: "http://localhost:8099/api/scene"
+#     method: POST
+#     headers:
+#       X-Auth-Token: !secret lightfield_token
+#       Content-Type: application/json
+#     payload: '{"name": "{{ scene }}"}'
+#
+# 2. Rest sensors so the dashboard shows live state (configuration.yaml):
+#
+# rest:
+#   - resource: "http://localhost:8099/api/state"
+#     headers:
+#       X-Auth-Token: !secret lightfield_token
+#     scan_interval: 2
+#     sensor:
+#       - name: lightfield_scene
+#         value_template: "{{ value_json.scene }}"
+#       - name: lightfield_packets
+#         value_template: "{{ value_json.sent_packets }}"
+#     binary_sensor:
+#       - name: lightfield_eyes
+#         value_template: "{{ value_json.eyes_running }}"
+#
+# 3. Add the view below to your Lovelace dashboard (raw configuration
+#    editor, paste under `views:`).
+
+title: Lightfield phone
+views:
+  - title: Lights
+    path: lightfield
+    icon: mdi:string-lights
+    cards:
+      - type: markdown
+        content: |
+          # Lightfield
+          `sensor.lightfield_scene` / `sensor.lightfield_packets`
+          show the live state of the control service.
+
+      - type: grid
+        columns: 2
+        square: true
+        cards:
+          - type: button
+            name: Blackout
+            icon: mdi:lightbulb-off
+            tap_action:
+              action: call-service
+              service: rest_command.lightfield_scene
+              service_data:
+                scene: blackout
+          - type: button
+            name: Pink pulse
+            icon: mdi:creation
+            tap_action:
+              action: call-service
+              service: rest_command.lightfield_scene
+              service_data:
+                scene: pink
+          - type: button
+            name: Blinders pink
+            icon: mdi:eye
+            tap_action:
+              action: call-service
+              service: rest_command.lightfield_scene
+              service_data:
+                scene: blinders_pink
+          - type: button
+            name: Warm
+            icon: mdi:white-balance-sunny
+            tap_action:
+              action: call-service
+              service: rest_command.lightfield_scene
+              service_data:
+                scene: warm
+
+      - type: entities
+        title: Art-Net status
+        entities:
+          - entity: sensor.lightfield_scene
+          - entity: sensor.lightfield_packets
+          - entity: binary_sensor.lightfield_eyes
+
+  # Optional: open the full control UI (colour pickers, eyes toggle)
+  # inside HA. Needs the service reachable from the phone.
+  - title: Full control
+    path: lightfield-full
+    cards:
+      - type: iframe
+        url: http://localhost:8099/
+        aspect_ratio: 100%
