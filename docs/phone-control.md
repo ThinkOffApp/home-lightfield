@@ -43,20 +43,28 @@ tailscale and use the magic DNS name).
 Dry run, no Art-Net traffic (safe on any box):
 
 ```sh
-LIGHTFIELD_DRYRUN=1 LIGHTFIELD_PORT=8099 python3 -m control.server
+LIGHTFIELD_DRYRUN=1 LIGHTFIELD_HOST=127.0.0.1 \
+    LIGHTFIELD_PORT=8099 python3 -m control.server
 ```
+
+Safety rails: the service refuses to start when `LIGHTFIELD_TOKEN` is unset
+and `LIGHTFIELD_HOST` is not loopback (`127.0.0.1`, `::1`, `localhost`), so
+auth cannot be accidentally off on a LAN or Tailscale address. It also
+refuses to open the real Art-Net socket without `LIGHTFIELD_BIND`: with the
+default `0.0.0.0` the unicast `2.0.0.x` packets leave through the default
+route, i.e. towards the house router.
 
 ## Environment
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `LIGHTFIELD_HOST` | `0.0.0.0` | HTTP bind address |
+| `LIGHTFIELD_HOST` | `0.0.0.0` | HTTP bind address; no token = loopback only |
 | `LIGHTFIELD_PORT` | `8099` | HTTP port |
-| `LIGHTFIELD_BIND` | `0.0.0.0` | Art-Net source IP |
+| `LIGHTFIELD_BIND` | none | Art-Net source IP (e.g. `2.0.0.5`); required unless dry-run |
 | `LIGHTFIELD_TARGETS` | 14 nodes | comma list of unicast targets |
 | `LIGHTFIELD_RELAY` | off | `host:port` extra destination (Dell relay) |
 | `LIGHTFIELD_FPS` | `20` | Art-Net frame rate |
-| `LIGHTFIELD_TOKEN` | off | shared secret required on every request |
+| `LIGHTFIELD_TOKEN` | off | shared secret required on every request; compared in constant time |
 | `LIGHTFIELD_DRYRUN` | off | `1` = build frames, send nothing |
 | `LIGHTFIELD_LOG` | off | `1` = HTTP request log |
 
@@ -70,9 +78,17 @@ POST /api/custom             {"strip_rgb": [r,g,b], "strip_brightness": 0.4, ...
 POST /api/eyes               {"on": true, "expression": "blink"}
 ```
 
+`/api/eyes` only accepts the expressions the engine implements (blink,
+double_blink, slow_blink, surprise, supernova, hypnotize, love, death, idle,
+scan_lr, scan_rl, ripple, plasma, pinwheel, rain, kaleidoscope, breathe,
+tk_*, pf_*); anything else is a 400 and no process is spawned. While the
+engine runs the service keeps streaming every other universe and leaves
+`0x1E` to the engine.
+
 Scenes: `blackout`, `pink` (the pink->fuchsia pulse), `blinders_pink`
 (steady pink on both blinds), `warm`, `custom` (anything set through the
-colour pickers).
+colour pickers). An internal `eyes` scene exists too (not in the picker
+list) so the frame loop has a valid scene while the engine owns `0x1E`.
 
 ## Home Assistant
 

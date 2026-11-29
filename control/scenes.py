@@ -126,6 +126,12 @@ class SceneRegistry:
             "warm": Warm(),
             "custom": self.custom,
         }
+        # The "eyes" scene is owned by the eye-tracking engine, which drives
+        # universe 0x1E itself. The service still needs a real scene object
+        # under that name so the frame loop and state() keep working while
+        # the engine runs; it renders the pink blinders params, whose 0x1E
+        # universe is dropped from the stream while the engine is up.
+        self.scenes["eyes"] = SteadyPinkBlinders()
         self.order = ["blackout", "pink", "blinders_pink", "warm", "custom"]
 
     def get(self, name):

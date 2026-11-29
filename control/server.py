@@ -13,17 +13,24 @@ Run on the machine whose NIC is on the Art-Net network:
     LIGHTFIELD_BIND=2.0.0.5 LIGHTFIELD_TOKEN=<secret> \
         python3 -m control.server
 
-Environment (all optional):
-  LIGHTFIELD_HOST      HTTP bind address, default 0.0.0.0
+Environment:
+  LIGHTFIELD_HOST      HTTP bind address, default 0.0.0.0; refused with no
+                       token unless it is a loopback address (127.0.0.1)
   LIGHTFIELD_PORT      HTTP port, default 8099
-  LIGHTFIELD_BIND      Art-Net source IP, default 0.0.0.0
+  LIGHTFIELD_BIND      Art-Net source IP (e.g. 2.0.0.5); REQUIRED unless
+                       LIGHTFIELD_DRYRUN=1, so packets cannot leak out the
+                       default route
   LIGHTFIELD_TARGETS   comma list, default 2.0.0.11..22 + .201/.202
   LIGHTFIELD_RELAY     host:port relay for blinders frames, default off
   LIGHTFIELD_FPS       frame rate, default 20
   LIGHTFIELD_TOKEN     shared secret; when set, required on every request
   LIGHTFIELD_DRYRUN    "1" = build frames, do not send
+
+Safety: the service refuses to start with auth off on a non-loopback bind
+address, and refuses to open a real Art-Net socket without LIGHTFIELD_BIND.
 """
 
+import hmac
 import json
 import os
 import signal
@@ -39,6 +46,18 @@ from . import artnet, scenes
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 UI_PATH = os.path.join(HERE, "ui", "index.html")
+
+# Expressions the eyes engine understands (artnet/eyes/engine.py seq_map).
+# Kept here so /api/eyes can reject anything else before spawning a process.
+EYE_EXPRESSIONS = frozenset({
+    "blink", "double_blink", "slow_blink", "surprise", "supernova",
+    "hypnotize", "love", "death", "idle", "scan_lr", "scan_rl", "ripple",
+    "plasma", "pinwheel", "rain", "kaleidoscope", "breathe", "tk_ripple",
+    "tk_plasma", "tk_pinwheel", "tk_kaleidoscope", "tk_spiral", "pf_ripple",
+    "pf_plasma", "pf_spiral",
+})
+
+LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
 
 
 class NullSender:
@@ -139,6 +158,10 @@ class Controller:
             raise RuntimeError(f"eyes engine not found at {engine}")
         cmd = [sys.executable, engine]
         if expression:
+            if expression not in EYE_EXPRESSIONS:
+                raise ValueError(
+                    f"unknown expression {expression!r}; known: "
+                    + ", ".join(sorted(EYE_EXPRESSIONS)))
             cmd += ["--expression", expression]
         env = dict(os.environ)
         env.setdefault("ARTNET_BIND", os.environ.get("LIGHTFIELD_BIND", "0.0.0.0"))
@@ -198,8 +221,9 @@ def make_handler(controller, token=None):
             if not token:
                 return True
             supplied = (self.headers.get("X-Auth-Token")
-                        or query.get("token", [""])[0])
-            return supplied == token
+                        or query.get("token", [""])[0]) or ""
+            return hmac.compare_digest(supplied.encode("utf-8"),
+                                       token.encode("utf-8"))
 
         def _send(self, status, body, content_type="application/json"):
             if isinstance(body, (dict, list)):
@@ -269,6 +293,8 @@ def make_handler(controller, token=None):
                         return self._send(200,
                                           controller.start_eyes(body.get("expression")))
                     return self._send(200, controller.stop_eyes() or controller.state())
+                except ValueError as exc:
+                    return self._send(400, {"error": str(exc)})
                 except RuntimeError as exc:
                     return self._send(409, {"error": str(exc)})
             return self._send(404, {"error": "not found"})
@@ -286,8 +312,15 @@ def build_controller():
         relay = (relay[0], int(relay[1]))
     sender = None
     if not dry_run:
+        bind_ip = os.environ.get("LIGHTFIELD_BIND")
+        if not bind_ip:
+            raise SystemExit(
+                "LIGHTFIELD_BIND is required outside dry-run (e.g. 2.0.0.5). "
+                "Without it the unicast 2.0.0.x packets leave through the "
+                "default route, i.e. to the house router. Set "
+                "LIGHTFIELD_DRYRUN=1 for a no-send run.")
         sender = artnet.ArtNetSender(
-            bind_ip=os.environ.get("LIGHTFIELD_BIND", "0.0.0.0"),
+            bind_ip=bind_ip,
             targets=targets,
             relay=relay,
         )
@@ -298,6 +331,12 @@ def main():
     host = os.environ.get("LIGHTFIELD_HOST", "0.0.0.0")
     port = int(os.environ.get("LIGHTFIELD_PORT", "8099"))
     token = os.environ.get("LIGHTFIELD_TOKEN") or None
+    if not token and host not in LOOPBACK_HOSTS:
+        raise SystemExit(
+            f"refusing to start: no LIGHTFIELD_TOKEN and LIGHTFIELD_HOST={host} "
+            "is not loopback. Anyone on the LAN or Tailscale could drive the "
+            "lights and start the eyes process. Set LIGHTFIELD_TOKEN, or "
+            "LIGHTFIELD_HOST=127.0.0.1 for a local-only run.")
     controller = build_controller().start()
     httpd = ThreadingHTTPServer((host, port), make_handler(controller, token))
     print(f"lightfield-control on http://{host}:{port} "
